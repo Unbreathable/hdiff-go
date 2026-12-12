@@ -80,10 +80,11 @@ jobs:
           fi
 
           INCLUDES="-Icsrc -Ithird_party/HDiffPatch -Ithird_party/zstd/lib -Ithird_party/zstd/lib/common -Ithird_party/zlib"
-          DEFS="-D_CompressPlugin_zlib -D_CompressPlugin_zstd -DZSTD_DISABLE_ASM"
+          DEFS="-D_CompressPlugin_zlib -D_CompressPlugin_zstd -DZSTD_DISABLE_ASM -D_IS_USED_MULTITHREAD=0"
 
           C_SRCS=(
             third_party/HDiffPatch/libHDiffPatch/HPatch/patch.c
+            third_party/HDiffPatch/libHDiffPatch/HPatchLite/hpatch_lite.c
             third_party/HDiffPatch/file_for_patch.c
             third_party/zlib/adler32.c
             third_party/zlib/compress.c
@@ -110,6 +111,10 @@ jobs:
             third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/limit_mem_diff/digest_matcher.cpp
             third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/limit_mem_diff/stream_serialize.cpp
             third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/limit_mem_diff/adler_roll.c
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/match_block.cpp
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/match_inplace.cpp
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/window_diff/covers_range.cpp
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/window_diff/window_matcher.cpp
             third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/libdivsufsort/divsufsort.cpp
             third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/libdivsufsort/divsufsort64.cpp
           )
