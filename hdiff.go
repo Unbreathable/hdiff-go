@@ -25,9 +25,11 @@ var (
 	initOnce sync.Once
 	initErr  error
 
-	cDiff  func(oldPtr uintptr, oldLen uintptr, newPtr uintptr, newLen uintptr, compress int32, matchBlockSize uintptr, outPtr *uintptr, outLen *uintptr) int32
-	cPatch func(oldPtr uintptr, oldLen uintptr, diffPtr uintptr, diffLen uintptr, compress int32, outPtr *uintptr, outLen *uintptr) int32
-	cFree  func(ptr uintptr)
+	cDiff    func(oldPtr uintptr, oldLen uintptr, newPtr uintptr, newLen uintptr, compress int32, matchBlockSize uintptr, outPtr *uintptr, outLen *uintptr) int32
+	cPatch   func(oldPtr uintptr, oldLen uintptr, diffPtr uintptr, diffLen uintptr, compress int32, outPtr *uintptr, outLen *uintptr) int32
+	cFree    func(ptr uintptr)
+	cCbDiff  func(oldSize uint64, oldCtx uintptr, oldRead uintptr, newSize uint64, newCtx uintptr, newRead uintptr, outCtx uintptr, outWrite uintptr, compress int32, matchBlockSize uintptr) int32
+	cCbPatch func(oldSize uint64, oldCtx uintptr, oldRead uintptr, diffSize uint64, diffCtx uintptr, diffRead uintptr, outCtx uintptr, outWrite uintptr, compress int32) int32
 )
 
 func ensureLoaded() error {
@@ -52,6 +54,9 @@ func ensureLoaded() error {
 		purego.RegisterLibFunc(&cDiff, handle, "hdiff_stream_diff")
 		purego.RegisterLibFunc(&cPatch, handle, "hdiff_stream_patch")
 		purego.RegisterLibFunc(&cFree, handle, "hdiff_free")
+		purego.RegisterLibFunc(&cCbDiff, handle, "hdiff_cb_diff")
+		purego.RegisterLibFunc(&cCbPatch, handle, "hdiff_cb_patch")
+		initCallbacks()
 	})
 	return initErr
 }

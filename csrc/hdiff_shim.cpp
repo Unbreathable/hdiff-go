@@ -39,6 +39,38 @@ hpatch_BOOL vec_stream_write(const hpatch_TStreamOutput* stream,
     return hpatch_TRUE;
 }
 
+struct CbStreamInput {
+    hpatch_TStreamInput base;
+    uintptr_t ctx;
+    hdiff_read_at_cb read_cb;
+};
+
+hpatch_BOOL cb_stream_read(const hpatch_TStreamInput* stream,
+                           hpatch_StreamPos_t readFromPos,
+                           unsigned char* out_data,
+                           unsigned char* out_data_end) {
+    auto* self = reinterpret_cast<CbStreamInput*>(stream->streamImport);
+    size_t len = static_cast<size_t>(out_data_end - out_data);
+    if (len == 0) return hpatch_TRUE;
+    return self->read_cb(self->ctx, static_cast<uint64_t>(readFromPos), out_data, len) ? hpatch_TRUE : hpatch_FALSE;
+}
+
+struct CbStreamOutput {
+    hpatch_TStreamOutput base;
+    uintptr_t ctx;
+    hdiff_write_cb write_cb;
+};
+
+hpatch_BOOL cb_stream_write(const hpatch_TStreamOutput* stream,
+                            hpatch_StreamPos_t /*writeToPos*/,
+                            const unsigned char* data,
+                            const unsigned char* data_end) {
+    auto* self = reinterpret_cast<CbStreamOutput*>(stream->streamImport);
+    size_t len = static_cast<size_t>(data_end - data);
+    if (len == 0) return hpatch_TRUE;
+    return self->write_cb(self->ctx, data, len) ? hpatch_TRUE : hpatch_FALSE;
+}
+
 const hdiff_TCompress* get_compress_plugin(int compress_type) {
     switch (compress_type) {
         case HDIFF_COMPRESS_ZLIB:
@@ -168,6 +200,114 @@ int hdiff_stream_patch(
 
 void hdiff_free(void* ptr) {
     std::free(ptr);
+}
+
+int hdiff_cb_diff(
+    uint64_t old_size, uintptr_t old_ctx, hdiff_read_at_cb old_read,
+    uint64_t new_size, uintptr_t new_ctx, hdiff_read_at_cb new_read,
+    uintptr_t out_ctx, hdiff_write_cb out_write,
+    int compress_type,
+    size_t match_block_size
+) {
+    if (!old_read || !new_read || !out_write) return -1;
+    _hdiff_is_out_diff_info = 0;
+
+    try {
+        CbStreamInput oldStream{};
+        oldStream.ctx = old_ctx;
+        oldStream.read_cb = old_read;
+        oldStream.base.streamImport = &oldStream;
+        oldStream.base.streamSize = static_cast<hpatch_StreamPos_t>(old_size);
+        oldStream.base.read = cb_stream_read;
+
+        CbStreamInput newStream{};
+        newStream.ctx = new_ctx;
+        newStream.read_cb = new_read;
+        newStream.base.streamImport = &newStream;
+        newStream.base.streamSize = static_cast<hpatch_StreamPos_t>(new_size);
+        newStream.base.read = cb_stream_read;
+
+        std::vector<uint8_t> diffBuf;
+        diffBuf.reserve(4096);
+
+        VecStreamOutput outStream{};
+        outStream.buf = &diffBuf;
+        outStream.base.streamImport = &outStream;
+        outStream.base.streamSize = static_cast<hpatch_StreamPos_t>(-1);
+        outStream.base.read_writed = nullptr;
+        outStream.base.write = vec_stream_write;
+
+        if (match_block_size < kMatchBlockSize_min) {
+            match_block_size = kMatchBlockSize_default;
+        }
+
+        const hdiff_TCompress* plugin = get_compress_plugin(compress_type);
+        create_compressed_diff_stream(&newStream.base, &oldStream.base, &outStream.base,
+                                      plugin, match_block_size, nullptr);
+
+        if (!diffBuf.empty()) {
+            if (!out_write(out_ctx, diffBuf.data(), diffBuf.size())) {
+                return -5;
+            }
+        }
+        return 0;
+    } catch (const std::exception&) {
+        return -3;
+    } catch (...) {
+        return -4;
+    }
+}
+
+int hdiff_cb_patch(
+    uint64_t old_size, uintptr_t old_ctx, hdiff_read_at_cb old_read,
+    uint64_t diff_size, uintptr_t diff_ctx, hdiff_read_at_cb diff_read,
+    uintptr_t out_ctx, hdiff_write_cb out_write,
+    int compress_type
+) {
+    if (!old_read || !diff_read || !out_write) return -1;
+
+    CbStreamInput oldStream{};
+    oldStream.ctx = old_ctx;
+    oldStream.read_cb = old_read;
+    oldStream.base.streamImport = &oldStream;
+    oldStream.base.streamSize = static_cast<hpatch_StreamPos_t>(old_size);
+    oldStream.base.read = cb_stream_read;
+
+    CbStreamInput diffStream{};
+    diffStream.ctx = diff_ctx;
+    diffStream.read_cb = diff_read;
+    diffStream.base.streamImport = &diffStream;
+    diffStream.base.streamSize = static_cast<hpatch_StreamPos_t>(diff_size);
+    diffStream.base.read = cb_stream_read;
+
+    hpatch_compressedDiffInfo diffInfo{};
+    if (!getCompressedDiffInfo(&diffInfo, &diffStream.base)) {
+        return -2;
+    }
+    if (diffInfo.oldDataSize != static_cast<hpatch_StreamPos_t>(old_size)) {
+        return -3;
+    }
+
+    hpatch_TDecompress* plugin = nullptr;
+    if (diffInfo.compressedCount > 0) {
+        plugin = get_decompress_plugin(compress_type);
+        if (!plugin || !plugin->is_can_open(diffInfo.compressType)) {
+            return -4;
+        }
+    }
+
+    CbStreamOutput outStream{};
+    outStream.ctx = out_ctx;
+    outStream.write_cb = out_write;
+    outStream.base.streamImport = &outStream;
+    outStream.base.streamSize = diffInfo.newDataSize;
+    outStream.base.read_writed = nullptr;
+    outStream.base.write = cb_stream_write;
+
+    if (!patch_decompress(&outStream.base, &oldStream.base, &diffStream.base, plugin)) {
+        return -6;
+    }
+    return 0;
 }
 
 } // extern "C"
