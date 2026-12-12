@@ -1,0 +1,146 @@
+name: Build Native Libraries
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "csrc/**"
+      - ".github/workflows/build-libs.yml"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+            ext: so
+            cc: gcc
+            cxx: g++
+            extra_flags: ""
+          - os: ubuntu-latest
+            goos: linux
+            goarch: arm64
+            ext: so
+            cc: aarch64-linux-gnu-gcc
+            cxx: aarch64-linux-gnu-g++
+            extra_flags: ""
+          - os: macos-latest
+            goos: darwin
+            goarch: arm64
+            ext: dylib
+            cc: clang
+            cxx: clang++
+            extra_flags: "-arch arm64"
+          - os: macos-latest
+            goos: darwin
+            goarch: amd64
+            ext: dylib
+            cc: clang
+            cxx: clang++
+            extra_flags: "-arch x86_64"
+          - os: windows-latest
+            goos: windows
+            goarch: amd64
+            ext: dll
+            cc: gcc
+            cxx: g++
+            extra_flags: "-static-libgcc -static-libstdc++"
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross-compiler (linux/arm64)
+        if: matrix.goos == 'linux' && matrix.goarch == 'arm64'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu g++-aarch64-linux-gnu
+
+      - name: Clone HDiffPatch, zstd, zlib
+        shell: bash
+        run: |
+          mkdir -p third_party
+          git clone --depth 1 https://github.com/sisong/HDiffPatch.git third_party/HDiffPatch
+          git clone --depth 1 https://github.com/facebook/zstd.git third_party/zstd
+          git clone --depth 1 https://github.com/madler/zlib.git third_party/zlib
+
+      - name: Build libhdiff_shim
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build lib
+          CC="${{ matrix.cc }}"
+          CXX="${{ matrix.cxx }}"
+          EXTRA="${{ matrix.extra_flags }}"
+          OUT="lib/libhdiff_shim_${{ matrix.goos }}_${{ matrix.goarch }}.${{ matrix.ext }}"
+
+          PIC="-fPIC"
+          if [ "${{ matrix.goos }}" = "windows" ]; then
+            PIC=""
+          fi
+
+          INCLUDES="-Icsrc -Ithird_party/HDiffPatch -Ithird_party/zstd/lib -Ithird_party/zstd/lib/common -Ithird_party/zlib"
+          DEFS="-D_CompressPlugin_zlib -D_CompressPlugin_zstd -DZSTD_DISABLE_ASM"
+
+          C_SRCS=(
+            third_party/HDiffPatch/libHDiffPatch/HPatch/patch.c
+            third_party/HDiffPatch/file_for_patch.c
+            third_party/zlib/adler32.c
+            third_party/zlib/compress.c
+            third_party/zlib/crc32.c
+            third_party/zlib/deflate.c
+            third_party/zlib/infback.c
+            third_party/zlib/inffast.c
+            third_party/zlib/inflate.c
+            third_party/zlib/inftrees.c
+            third_party/zlib/trees.c
+            third_party/zlib/uncompr.c
+            third_party/zlib/zutil.c
+            third_party/zstd/lib/common/*.c
+            third_party/zstd/lib/compress/*.c
+            third_party/zstd/lib/decompress/*.c
+          )
+
+          CPP_SRCS=(
+            csrc/hdiff_shim.cpp
+            third_party/HDiffPatch/libHDiffPatch/HDiff/diff.cpp
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/bytes_rle.cpp
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/suffix_string.cpp
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/compress_detect.cpp
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/limit_mem_diff/digest_matcher.cpp
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/limit_mem_diff/stream_serialize.cpp
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/limit_mem_diff/adler_roll.c
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/libdivsufsort/divsufsort.c
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/libdivsufsort/divsufsort64.c
+          )
+
+          OBJS=()
+          i=0
+          for f in "${C_SRCS[@]}"; do
+            obj="build/c_${i}.o"
+            $CC -O3 $PIC $EXTRA $INCLUDES $DEFS -c "$f" -o "$obj"
+            OBJS+=("$obj")
+            i=$((i + 1))
+          done
+          for f in "${CPP_SRCS[@]}"; do
+            obj="build/cpp_${i}.o"
+            if [[ "$f" == *.c ]]; then
+              $CC -O3 $PIC $EXTRA $INCLUDES $DEFS -c "$f" -o "$obj"
+            else
+              $CXX -O3 -std=c++11 $PIC $EXTRA $INCLUDES $DEFS -c "$f" -o "$obj"
+            fi
+            OBJS+=("$obj")
+            i=$((i + 1))
+          done
+
+          $CXX -shared $EXTRA "${OBJS[@]}" -o "$OUT"
+          ls -lh "$OUT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libhdiff_shim_${{ matrix.goos }}_${{ matrix.goarch }}
+          path: lib/libhdiff_shim_${{ matrix.goos }}_${{ matrix.goarch }}.${{ matrix.ext }}
