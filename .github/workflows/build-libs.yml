@@ -2,10 +2,6 @@ name: Build Native Libraries
 
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - "csrc/**"
-      - ".github/workflows/build-libs.yml"
 
 jobs:
   build:
@@ -114,8 +110,8 @@ jobs:
             third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/limit_mem_diff/digest_matcher.cpp
             third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/limit_mem_diff/stream_serialize.cpp
             third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/limit_mem_diff/adler_roll.c
-            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/libdivsufsort/divsufsort.c
-            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/libdivsufsort/divsufsort64.c
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/libdivsufsort/divsufsort.cpp
+            third_party/HDiffPatch/libHDiffPatch/HDiff/private_diff/libdivsufsort/divsufsort64.cpp
           )
 
           OBJS=()
