@@ -1,0 +1,9 @@
+{
+  "packages": {
+    ".": {
+      "release-type": "go",
+      "prerelease": true,
+      "prerelease-type": "rc"
+    }
+  }
+}
